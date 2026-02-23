@@ -1,0 +1,216 @@
+services:
+  catalogdb:
+    container_name: catalogdb
+    restart: always
+    ports:
+      - "${MONGO_PORT}:${MONGO_PORT}"
+    volumes:
+      - mongo_data:/data/db
+  
+  basketdb:
+    container_name: basketdb
+    restart: always
+    ports:
+      - "${REDIS_PORT}:${REDIS_PORT}"  
+   
+  discountdb:
+    container_name: discountdb
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    restart: always
+    ports:
+      - "${POSTGRES_PORT}:${POSTGRES_PORT}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data/
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  orderdb:
+    container_name: orderdb
+    environment:
+      SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
+      ACCEPT_EULA: "Y"
+    restart: always
+    ports:
+      - "${ORDERDB_HOST_PORT}:1433"
+    volumes:
+      - orderdb-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P '${MSSQL_SA_PASSWORD}' -Q 'select 1'"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+
+  identitydb:
+    container_name: identitydb
+    environment:
+      SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
+      ACCEPT_EULA: "Y"
+    restart: always
+    ports:
+      - "${IDENTITYDB_HOST_PORT}:1433"
+    volumes:
+      - identitydb-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P '${MSSQL_SA_PASSWORD}' -Q 'select 1'"]
+      interval: 10s
+      timeout: 10s
+      retries: 3   
+
+  rabbitmq:
+    container_name: rabbitmq
+    restart: always
+    ports:
+      - "${RABBITMQ_PORT}:${RABBITMQ_PORT}"
+      - "${RABBITMQ_MGMT_PORT}:${RABBITMQ_MGMT_PORT}"
+
+  catalog:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "DatabaseSettings__ConnectionString=mongodb://catalogdb:${MONGO_PORT}"
+      - "DatabaseSettings__DatabaseName=${MONGO_DB_NAME}"
+      - "DatabaseSettings__ProductCollectionName=Products"
+      - "DatabaseSettings__BrandCollectionName=Brands"
+      - "DatabaseSettings__TypeCollectionName=Types"
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}"
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+      - catalogdb          
+    ports:
+      - "${CATALOG_PORT}:8080"  
+  basket:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "CacheSettings__ConnectionString=basketdb:${REDIS_PORT}" 
+      - "GrpcSettings__DiscountUrl=${DISCOUNT_URL}" 
+      - "EventBusSettings__HostAddress=${RABBITMQ_URL}"
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}" 
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+      - basketdb
+      - rabbitmq
+    ports:
+      - "${BASKET_PORT}:8080"
+
+  discount:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "DatabaseSettings__ConnectionString=Server=discountdb;Port=${POSTGRES_PORT};Database=${POSTGRES_DB};User Id=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};"  
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}"  
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "Kestrel__EndpointDefaults__Protocols=Http2"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+       - discountdb          
+    ports:
+      - "${DISCOUNT_PORT}:8080"
+
+  ordering:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "ConnectionStrings__OrderingConnectionString=Server=orderdb;Database=OrderDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=True;"     
+      - "EventBusSettings__HostAddress=${RABBITMQ_URL}"
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}"  
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+      - orderdb
+      - rabbitmq 
+    ports:
+      - "${ORDERING_PORT}:8080" 
+
+  payment:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "EventBusSettings__HostAddress=${RABBITMQ_URL}"  
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}"  
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    ports:
+      - "${PAYMENT_PORT}:8080"  
+
+  
+  identity:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "ConnectionStrings__IdentityConnection=Server=identitydb;Database=IdentityDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;"
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Jwt__DurationInMinutes=${JWT_DURATION_MINUTES}"
+      - "ElasticConfiguration__Uri=${ELASTIC_URI}" 
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+      - identitydb          
+    ports: 
+      - "${IDENTITY_PORT}:8080"
+ 
+  elasticsearch:
+    container_name: elasticsearch
+    environment:
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    ports:
+      - "${ELASTICSEARCH_PORT}:${ELASTICSEARCH_PORT}"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+
+  kibana:
+    container_name: kibana
+    environment:
+      - ELASTICSEARCH_URL=${ELASTIC_URI}
+    depends_on:
+      - elasticsearch
+    ports:
+      - "${KIBANA_PORT}:${KIBANA_PORT}"
+  
+  ocelot.apigateway:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT}
+      - "Jwt__Key=${JWT_KEY}"
+      - "Jwt__Issuer=${JWT_ISSUER}"
+      - "Jwt__Audience=${JWT_AUDIENCE}"
+      - "Cors__AllowedOrigins__0=http://localhost:4200"
+      - "Cors__AllowedOrigins__1=https://myfrontend.dev"
+      - "Cors__AllowedOrigins__2=https://myfrontend.com"
+      - "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+      - "OTEL_SAMPLING_RATIO=${OTEL_SAMPLING_RATIO}"
+    depends_on:
+      - identity
+      - catalog
+      - basket
+      - ordering
+      - payment
+      - discount
+    ports:
+      - "${APIGATEWAY_PORT}:8080"  
+  
